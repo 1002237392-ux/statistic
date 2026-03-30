@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>نظام المسوحات الصفية - مدرسة البخاري</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/prop-types@15.8.1/prop-types.min.js"></script>
+    <script src="https://unpkg.com/recharts/umd/Recharts.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <style>
+        @media print {
+            .print-hidden { display: none !important; }
+            body { background: white !important; }
+            .shadow-sm, .shadow-md { box-shadow: none !important; }
+            .print-break { page-break-inside: avoid; }
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 font-sans">
+    
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useMemo } = React;
+        const { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } = window.Recharts;
+
+        function SchoolSurveySystem() {
+            const [activeTab, setActiveTab] = useState('setup');
+            const [schoolInfo, setSchoolInfo] = useState({ teacherName: '', subject: '' });
+            
+            const [questions, setQuestions] = useState([
+                { id: 1, text: 'السؤال الأول', maxMark: 10, skill: '' }
+            ]);
+
+            const [classes, setClasses] = useState([]);
+            const [activeClassIndex, setActiveClassIndex] = useState(0);
+
+            const [isModalOpen, setIsModalOpen] = useState(false);
+            const [modalData, setModalData] = useState({ className: '', studentNames: '' });
+
+            const addQuestion = () => setQuestions([...questions, { id: Date.now(), text: '', maxMark: 10, skill: '' }]);
+            
+            const updateQuestion = (id, field, value) => {
+                setQuestions(questions.map(q => q.id === id ? { ...q, [field]: value } : q));
+            };
+
+            const handleSaveClass = () => {
+                if (!modalData.className.trim()) return alert('يرجى إدخال اسم الصف');
+                const namesArray = modalData.studentNames.split('\n').filter(n => n.trim() !== '');
+                const newClass = {
+                    id: Date.now(),
+                    className: modalData.className,
+                    students: namesArray.map((name, index) => ({ id: index + 1, name: name.trim(), marks: {} }))
+                };
+                setClasses([...classes, newClass]);
+                setIsModalOpen(false);
+                setModalData({ className: '', studentNames: '' });
+            };
+
+            const handleMarkChange = (classId, studentId, questionId, value, maxMark) => {
+                let numericValue = parseInt(value, 10);
+                if (isNaN(numericValue) || numericValue < 0) numericValue = 0;
+                if (numericValue > maxMark) numericValue = maxMark;
+
+                setClasses(classes.map(c => {
+                    if (c.id !== classId) return c;
+                    return {
+                        ...c,
+                        students: c.students.map(s => {
+                            if (s.id !== studentId) return s;
+                            return { ...s, marks: { ...s.marks, [questionId]: numericValue } };
+                        })
+                    };
+                }));
+            };
+
+            const analytics = useMemo(() => {
+                if (classes.length === 0) return null;
+                let totalMarksEarned = 0, totalMaxMarks = 0, studentsCount = 0;
+                const distribution = { '0-40': 0, '41-60': 0, '61-80': 0, '81-100': 0 };
+                const skillStats = {};
+
+                classes.forEach(cls => {
+                    cls.students.forEach(student => {
+                        let studentTotal = 0, studentMax = 0;
+                        let hasMarks = false;
+                        
+                        questions.forEach(q => {
+                            if(student.marks[q.id] !== undefined) {
+                                hasMarks = true;
+                                const mark = student.marks[q.id];
+                                studentTotal += mark;
+                                studentMax += q.maxMark;
+                                if (!skillStats[q.skill]) skillStats[q.skill] = { earned: 0, total: 0 };
+                                skillStats[q.skill].earned += mark;
+                                skillStats[q.skill].total += q.maxMark;
+                            }
+                        });
+
+                        if (hasMarks && studentMax > 0) {
+                            totalMarksEarned += studentTotal;
+                            totalMaxMarks += studentMax;
+                            studentsCount++;
+                            const percentage = (studentTotal / studentMax) * 100;
+                            if (percentage <= 40) distribution['0-40']++;
+                            else if (percentage <= 60) distribution['41-60']++;
+                            else if (percentage <= 80) distribution['61-80']++;
+                            else distribution['81-100']++;
+                        }
+                    });
+                });
+
+                if (studentsCount === 0) return null;
+
+                const generalAverage = totalMaxMarks > 0 ? ((totalMarksEarned / totalMaxMarks) * 100).toFixed(1) : 0;
+                const chartData = [
+                    { name: '0-40', count: distribution['0-40'] },
+                    { name: '41-60', count: distribution['41-60'] },
+                    { name: '61-80', count: distribution['61-80'] },
+                    { name: '81-100', count: distribution['81-100'] }
+                ];
+                const skillsData = Object.keys(skillStats).map(skill => ({
+                    name: skill || 'بدون تصنيف',
+                    percentage: ((skillStats[skill].earned / skillStats[skill].total) * 100).toFixed(1)
+                }));
+
+                return { generalAverage, chartData, skillsData, studentsCount };
+            }, [classes, questions]);
+
+            const handlePrint = () => window.print();
+
+            const sendDataToSheets = async () => {
+                if (!analytics) return alert("لا توجد بيانات لإرسالها!");
+                
+                // رابط جوجل الخاص بكِ
+                const webAppUrl = "https://script.google.com/macros/s/AKfycbx7axnJ_Z_MvFgE1LVq7Kij0QKOG7ZzReEUVLetQKCrine4Wbr4mVtWUypUlAoTYKr8PQ/exec"; 
+
+                const payload = {
+                    teacherName: schoolInfo.teacherName || "غير محدد",
+                    className: classes.map(c => c.className).join(' و '),
+                    subject: schoolInfo.subject || "غير محدد",
+                    average: analytics.generalAverage,
+                    insights: analytics.skillsData
+                };
+
+                alert("جاري إرسال التقرير لمركزة التقييم...");
+                
+                try {
+                    await fetch(webAppUrl, { 
+                        method: "POST", 
+                        body: JSON.stringify(payload),
+                        mode: 'no-cors' 
+                    });
+                    alert("تم إرسال التقرير بنجاح! شكراً لجهودك.");
+                } catch (error) {
+                    alert("حدث خطأ أثناء الإرسال. تأكد من اتصالك بالإنترنت.");
+                }
+            };
+
+            return (
+                <div>
+                    {/* الترويسة */}
+                    <header className="bg-gradient-to-r from-purple-600 to-pink-500 text-white p-6 shadow-md print-hidden">
+                        <div className="max-w-6xl mx-auto flex justify-between items-center">
+                            <div>
+                                <h1 className="text-2xl font-bold">🌸 مدرسة البخاري الشاملة - عرابة</h1>
+                                <p className="text-sm opacity-90 mt-1">نظام المسوحات الصفية والتقييم البديل</p>
+                            </div>
+                            <div className="text-left">
+                                <p className="font-semibold">مركزة التقييم</p>
+                                <p className="text-lg">منى مصطفى</p>
+                            </div>
+                        </div>
+                    </header>
+
+                    {/* القائمة العلوية */}
+                    <nav className="bg-white shadow-sm mb-8 print-hidden">
+                        <div className="max-w-6xl mx-auto flex gap-4 p-4 overflow-x-auto">
+                            {['setup', 'data-entry', 'analysis'].map((tab) => (
+                                <button
+                                    key={tab}
+                                    onClick={() => setActiveTab(tab)}
+                                    className={`px-6 py-2 rounded-full font-medium transition-colors ${
+                                        activeTab === tab ? 'bg-purple-100 text-purple-700' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                                    }`}
+                                >
+                                    {tab === 'setup' ? '1. الهيكل والصفوف' : tab === 'data-entry' ? '2. إدخال البيانات' : '3. لوحة التحليل'}
+                                </button>
+                            ))}
+                        </div>
+                    </nav>
+
+                    <main className="max-w-6xl mx-auto p-4 mb-20">
+                        {/* === تبويب 1: الهيكل === */}
+                        {activeTab === 'setup' && (
+                            <div className="space-y-8 print-hidden">
+                                <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
+                                    <h2 className="text-xl font-bold text-purple-800 mb-4">معلومات المسح الأساسية</h2>
+                                    <div className="flex gap-4 mb-6">
+                                        <input type="text" placeholder="اسم المعلم" value={schoolInfo.teacherName} onChange={e => setSchoolInfo({...schoolInfo, teacherName: e.target.value})} className="p-2 border rounded-lg w-1/2" />
+                                        <input type="text" placeholder="موضوع المسح (مثال: لغة عربية)" value={schoolInfo.subject} onChange={e => setSchoolInfo({...schoolInfo, subject: e.target.value})} className="p-2 border rounded-lg w-1/2" />
+                                    </div>
+                                    <h2 className="text-xl font-bold text-purple-800 mb-4 border-t pt-4">بناء الأسئلة والمهارات</h2>
+                                    <div className="space-y-4">
+                                        {questions.map((q) => (
+                                            <div key={q.id} className="flex flex-wrap gap-4 items-end bg-gray-50 p-4 rounded-xl border border-gray-200">
+                                                <div className="flex-1 min-w-[200px]">
+                                                    <label className="block text-sm text-gray-600 mb-1">وصف السؤال</label>
+                                                    <input type="text" value={q.text} onChange={(e) => updateQuestion(q.id, 'text', e.target.value)} className="w-full p-2 border rounded-lg" />
+                                                </div>
+                                                <div className="w-24">
+                                                    <label className="block text-sm text-gray-600 mb-1">الدرجة</label>
+                                                    <input type="number" value={q.maxMark} onChange={(e) => updateQuestion(q.id, 'maxMark', Number(e.target.value))} className="w-full p-2 border rounded-lg" />
+                                                </div>
+                                                <div className="flex-1 min-w-[200px]">
+                                                    <label className="block text-sm text-gray-600 mb-1">المهارة المستهدفة (اكتب المهارة)</label>
+                                                    <input type="text" placeholder="مثال: تعبير كتابي، فهم مقروء" value={q.skill} onChange={(e) => updateQuestion(q.id, 'skill', e.target.value)} className="w-full p-2 border rounded-lg" />
+                                                </div>
+                                            </div>
+                                        ))}
+                                        <button onClick={addQuestion} className="text-purple-600 font-semibold text-sm hover:underline">+ إضافة سؤال آخر</button>
+                                    </div>
+                                </div>
+
+                                <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
+                                    <div className="flex justify-between items-center mb-4">
+                                        <h2 className="text-xl font-bold text-purple-800">الصفوف والطلاب</h2>
+                                        <button onClick={() => setIsModalOpen(true)} className="bg-purple-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-purple-700">+ إضافة صف وطلاب</button>
+                                    </div>
+                                    <div className="flex gap-2 flex-wrap">
+                                        {classes.map(c => (
+                                            <span key={c.id} className="bg-purple-50 text-purple-700 px-4 py-2 rounded-full border border-purple-100">{c.className} ({c.students.length} طالب)</span>
+                                        ))}
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* النافذة المنبثقة للطلاب */}
+                        {isModalOpen && (
+                            <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+                                <div className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl">
+                                    <h3 className="text-xl font-bold mb-4">إضافة صف جديد</h3>
+                                    <div className="space-y-4">
+                                        <div>
+                                            <label className="block text-sm font-medium mb-1">اسم الصف</label>
+                                            <input type="text" placeholder="مثال: السابع ج" value={modalData.className} onChange={(e) => setModalData({...modalData, className: e.target.value})} className="w-full p-2 border rounded-lg" />
+                                        </div>
+                                        <div>
+                                            <label className="block text-sm font-medium mb-1">أسماء الطلاب (النسخ واللصق)</label>
+                                            <p className="text-xs text-gray-500 mb-2">انسخ القائمة وألصقها هنا (كل اسم في سطر)</p>
+                                            <textarea rows="8" value={modalData.studentNames} onChange={(e) => setModalData({...modalData, studentNames: e.target.value})} className="w-full p-2 border rounded-lg resize-none"></textarea>
+                                        </div>
+                                    </div>
+                                    <div className="flex gap-3 mt-6 justify-end">
+                                        <button onClick={() => setIsModalOpen(false)} className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg">إلغاء</button>
+                                        <button onClick={handleSaveClass} className="px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700">حفظ الصف</button>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* === تبويب 2: إدخال البيانات === */}
+                        {activeTab === 'data-entry' && classes.length > 0 && (
+                            <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden print-hidden">
+                                <div className="flex border-b overflow-x-auto bg-gray-50">
+                                    {classes.map((c, idx) => (
+                                        <button key={c.id} onClick={() => setActiveClassIndex(idx)} className={`px-6 py-4 font-medium whitespace-nowrap ${activeClassIndex === idx ? 'border-b-2 border-purple-600 text-purple-700 bg-white' : 'text-gray-500'}`}>{c.className}</button>
+                                    ))}
+                                </div>
+                                <div className="p-4 overflow-x-auto">
+                                    <table className="w-full text-sm text-right">
+                                        <thead className="bg-purple-50 text-purple-800">
+                                            <tr>
+                                                <th className="p-3 border-b">اسم الطالب</th>
+                                                {questions.map(q => (
+                                                    <th key={q.id} className="p-3 border-b text-center min-w-[80px]">
+                                                        {q.text} <br/><span className="text-xs opacity-70">(من {q.maxMark})</span>
+                                                    </th>
+                                                ))}
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {classes[activeClassIndex].students.map((student) => (
+                                                <tr key={student.id} className="border-b hover:bg-gray-50">
+                                                    <td className="p-3 font-medium">{student.name}</td>
+                                                    {questions.map(q => (
+                                                        <td key={q.id} className="p-3 text-center">
+                                                            <input type="number" min="0" max={q.maxMark} value={student.marks[q.id] !== undefined ? student.marks[q.id] : ''} onChange={(e) => handleMarkChange(classes[activeClassIndex].id, student.id, q.id, e.target.value, q.maxMark)} className="w-16 p-1 text-center border rounded focus:ring-2 focus:ring-purple-300 outline-none" />
+                                                        </td>
+                                                    ))}
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        )}
+                        {activeTab === 'data-entry' && classes.length === 0 && <div className="text-center py-20 text-gray-500">الرجاء إضافة صفوف أولاً.</div>}
+
+                        {/* === تبويب 3: التحليل === */}
+                        {activeTab === 'analysis' && analytics && (
+                            <div className="space-y-6">
+                                <div className="flex justify-between items-center print-hidden bg-white p-4 rounded-xl border">
+                                    <h2 className="text-2xl font-bold text-purple-800">📊 التقرير الختامي</h2>
+                                    <div className="flex gap-3">
+                                        <button onClick={handlePrint} className="bg-gray-800 text-white px-5 py-2 rounded-lg hover:bg-gray-900">📥 طباعة / PDF</button>
+                                        <button onClick={sendDataToSheets} className="bg-gradient-to-r from-purple-600 to-pink-500 text-white px-5 py-2 rounded-lg hover:opacity-90">🚀 إرسال لمركزة التقييم</button>
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-4">
+                                    <div className="bg-gradient-to-br from-purple-500 to-purple-600 text-white p-6 rounded-2xl text-center">
+                                        <p className="text-sm mb-1">المعدل العام</p>
+                                        <p className="text-4xl font-bold">{analytics.generalAverage}%</p>
+                                    </div>
+                                    <div className="bg-white p-6 rounded-2xl border text-center">
+                                        <p className="text-gray-500 text-sm mb-1">الطلاب المقيّمين</p>
+                                        <p className="text-3xl font-bold">{analytics.studentsCount}</p>
+                                    </div>
+                                </div>
+
+                                <div className="grid md:grid-cols-2 gap-6 print-break">
+                                    <div className="bg-white p-6 rounded-2xl border">
+                                        <h3 className="text-lg font-bold text-purple-800 mb-6 border-b pb-2">🎯 تحليل المهارات</h3>
+                                        <div className="space-y-5">
+                                            {analytics.skillsData.map((skill, idx) => (
+                                                <div key={idx}>
+                                                    <div className="flex justify-between text-sm mb-1">
+                                                        <span className="font-medium">{skill.name}</span>
+                                                        <span className="font-bold text-purple-700">{skill.percentage}%</span>
+                                                    </div>
+                                                    <div className="w-full bg-gray-100 rounded-full h-2.5">
+                                                        <div className="bg-purple-500 h-2.5 rounded-full" style={{ width: `${skill.percentage}%` }}></div>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    <div className="bg-white p-6 rounded-2xl border">
+                                        <h3 className="text-lg font-bold text-purple-800 mb-6 border-b pb-2">📈 توزيع العلامات</h3>
+                                        <div className="h-64" dir="ltr">
+                                            <ResponsiveContainer width="100%" height="100%">
+                                                <BarChart data={analytics.chartData} margin={{ top: 20, right: 30, left: 0, bottom: 5 }}>
+                                                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E5E7EB" />
+                                                    <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#6B7280'}} />
+                                                    <YAxis axisLine={false} tickLine={false} tick={{fill: '#6B7280'}} />
+                                                    <Tooltip cursor={{fill: '#F3F4F6'}} />
+                                                    <Bar dataKey="count" fill="#a855f7" radius={[4, 4, 0, 0]} barSize={40} />
+                                                </BarChart>
+                                            </ResponsiveContainer>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                        {activeTab === 'analysis' && !analytics && <div className="text-center py-20 text-gray-500">لا توجد بيانات للتحليل.</div>}
+                    </main>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<SchoolSurveySystem />);
+    </script>
+</body>
+</html>
